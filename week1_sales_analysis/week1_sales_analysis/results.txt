@@ -1,0 +1,28 @@
+
+PART A: DATA ANALYSIS
+----------------------------------------
+Total revenue: NZ$582000.00
+Average monthly revenue: NZ$97000.00
+Highest revenue: June (NZ$130000.00)
+Lowest revenue: January (NZ$80000.00)
+Total products sold: 2730
+
+Average revenue per product:
+January      NZ$200.00
+February     NZ$202.38
+March        NZ$200.00
+April        NZ$211.11
+May          NZ$220.00
+June         NZ$236.36
+
+January to June revenue growth: 62.50%
+
+PART B: IDENTIFYING TRENDS
+----------------------------------------
+Consistent monthly growth: false
+Revenue declined in March
+February to March change: NZ$-3000.00 (-3.53%)
+Products sold increased: true
+Sales volume growth: 37.50%
+Revenue per product increased: true
+Revenue per product growth: 18.18%

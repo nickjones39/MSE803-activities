@@ -1,0 +1,181 @@
+---
+title: "Housing Data Analysis Exercise"
+output:
+  html_document:
+    toc: true
+    df_print: kable
+---
+
+# Part 1: Inspect the data
+
+```{r options, include=FALSE}
+knitr::opts_chunk$set(comment = "")
+```
+
+```{css, echo=FALSE}
+table { display: block; overflow-x: auto; border-collapse: collapse; margin: 1em 0; font-size: 13px; }
+th, td { padding: 4px 10px; border-bottom: 1px solid #ddd; white-space: nowrap; }
+tbody tr:nth-child(odd) { background: #f5f5f5; }
+```
+
+```{r setup}
+library(ggplot2)
+library(reticulate)
+use_virtualenv(file.path(getwd(), ".venv"), required = TRUE)
+sk <- import("sklearn.model_selection")
+lm_sk <- import("sklearn.linear_model")
+pre <- import("sklearn.preprocessing")
+pipe <- import("sklearn.pipeline")
+df <- read.csv("Housing.csv", stringsAsFactors = FALSE)
+```
+
+```{r inspect}
+head(df, 5)
+dim(df)
+sapply(df, class)
+colSums(is.na(df))
+sum(duplicated(df))
+sapply(Filter(is.character, df), table)
+```
+
+**Answer.** There are 545 rows and 13 columns, with no missing values and no duplicate rows. No cleaning is needed for these issues. The text columns are categories.
+
+```{r classify}
+df$furnishingstatus <- factor(df$furnishingstatus,
+  levels = c("unfurnished", "semi-furnished", "furnished"), ordered = TRUE)
+table(df$furnishingstatus)
+set.seed(42)
+sample50 <- df[sample(nrow(df), 50), ]
+head(sample50)
+```
+
+**Classification.** `bedrooms` is a discrete count, `area` a continuous measurement (recorded as whole numbers), `airconditioning` binary, and `furnishingstatus` a category with a possible order: unfurnished < semi-furnished < furnished, by how much furniture is included.
+
+**Question.** In these records, how is area associated with price?
+
+**Sample.** Give every row an equal chance and draw 50 row numbers without replacement, with a seed so it can be repeated. Before generalising to a city, I would need to know where and when the records were collected, how homes were selected, which homes were left out, and whether prices are sale or asking prices.
+
+# Part 2: Summarise prices
+
+```{r summary}
+c(mean = mean(df$price), median = median(df$price),
+  min = min(df$price), max = max(df$price),
+  range = diff(range(df$price)), sd = sd(df$price))
+names(which.max(table(df$bedrooms)))  # mode of bedrooms
+```
+
+```{r histogram}
+ggplot(df, aes(price)) +
+  geom_histogram(bins = 30, colour = "white") +
+  geom_vline(xintercept = mean(df$price), linetype = "dashed") +
+  geom_vline(xintercept = median(df$price)) +
+  labs(title = "House prices (dashed = mean, solid = median)",
+       x = "Price (units as recorded)", y = "Number of homes")
+```
+
+**Typical price.** I would use the median (4,340,000). Prices are skewed to the right, and a few expensive homes pull the mean up to 4,766,729. The range is 11,550,000, the sample standard deviation about 1,870,440, and the modal number of bedrooms is 3.
+
+```{r groups}
+groups <- sapply(split(df$price, df$airconditioning),
+  function(p) c(count = length(p), mean = mean(p), median = median(p)))
+groups
+c(overall_mean = mean(df$price), mean_of_group_means = mean(groups["mean", ]))
+```
+
+**Why the averages differ.** The overall mean (4,766,729) weights every home equally, so the 373 homes without air conditioning count for more than the 172 with it. The mean of the two group means (5,102,580) gives each group equal weight.
+
+# Part 3: Explore relationships
+
+```{r scatter}
+ggplot(df, aes(area, price, colour = airconditioning)) +
+  geom_point(alpha = 0.7) +
+  labs(title = "Price against area", x = "Area (units as recorded)",
+       y = "Price (units as recorded)", colour = "Air conditioning")
+```
+
+**Reading the chart.** Each dot is one home. The colours let us compare prices of homes with and without air conditioning at similar areas.
+
+```{r covariance}
+cov(df[, c("area", "price")])
+cor(df$area, df$price)
+```
+
+**Interpretation.** The variance of area is 4,709,512, the variance of price about 3.499e12, and their covariance 2,175,676,335. The correlation of 0.536 is a moderate positive linear association: larger homes tend to cost more, with a lot of variation.
+
+```{r confounder}
+# Does the air conditioning gap persist among homes of similar size?
+df$area_band <- cut(df$area, quantile(df$area, 0:4 / 4), include.lowest = TRUE)
+aggregate(price ~ area_band + airconditioning, df, median)
+table(df$area_band, df$airconditioning)
+```
+
+**Causal claim.** Homes with air conditioning have a mean price about 1,821,281 higher. This is an association and does not show that installing it would raise a price by that amount. Area may explain part of the gap. Comparing within area quarters, the median gap is about 586,000 to 1,540,000, smaller than the overall median gap of 1,872,500 but still present. Other differences, such as location or build quality, could also contribute.
+
+# Part 4: Test a prediction model
+
+```{r split}
+features <- c("area", "bedrooms", "bathrooms")
+unlist(df[1, features])  # feature vector of the first home
+
+# scikit-learn's split, called from R, so the rows match a Python solution
+ids <- sk$train_test_split(seq_len(nrow(df)), test_size = 0.2, random_state = 42L)
+train_id <- unlist(ids[[1]])
+test_id <- unlist(ids[[2]])
+train <- df[train_id, ]
+test <- df[test_id, ]
+c(train = nrow(train), test = nrow(test))
+```
+
+**Task.** The first home's feature vector is (7420, 4, 2). This is regression because the target, price, is a numeric quantity.
+
+```{r models}
+mae <- function(actual, pred) mean(abs(actual - pred))
+baseline_mae <- mae(test$price, median(train$price))
+fit <- lm(price ~ area + bedrooms + bathrooms, data = train)
+pred <- predict(fit, test)
+coef(fit)
+c(train_median = median(train$price), baseline_MAE = baseline_mae,
+  model_MAE = mae(test$price, pred), model_MSE = mean((test$price - pred)^2))
+
+res <- test$price[1:2] - pred[1:2]
+data.frame(actual = test$price[1:2], predicted = pred[1:2], residual = res)
+c(L1 = sum(abs(res)), L2 = sqrt(sum(res^2)))
+```
+
+**Residuals by hand.** r1 = -2,323,168.1 and r2 = 419,749.6.
+
+- L1 = |r1| + |r2| = 2,323,168.1 + 419,749.6 = 2,742,917.7
+- L2 = sqrt(r1^2 + r2^2) = about 2,360,784
+
+**Conclusion.** Linear regression improved on the median baseline. Test MAE fell from 1,763,904 to 1,265,276, a reduction of 498,628 (about 28%). The model uses only three features from records of unknown origin, so it may be much less accurate for new homes from another place or time.
+
+# Extension
+
+```{r ttest}
+t.test(price ~ airconditioning, data = df)  # Welch by default
+```
+
+**Hypothesis test.** The null hypothesis is that mean price is the same for homes with and without air conditioning. With p < 2.2e-16, data this extreme would be very unlikely if that were true and the test's assumptions held, so we reject it. This does not show causation, and generalising needs to know that the homes were sampled randomly and independently from the population of interest.
+
+```{r regularisation}
+x_train <- as.matrix(train[, features])
+x_test <- as.matrix(test[, features])
+alphas <- 10^seq(-3, 6, length.out = 200)
+
+# Scale, then fit; each penalty is chosen by cross-validation on training data
+ridge <- pipe$make_pipeline(pre$StandardScaler(),
+  lm_sk$RidgeCV(alphas = alphas, cv = 5L))
+lasso <- pipe$make_pipeline(pre$StandardScaler(),
+  lm_sk$LassoCV(cv = 5L, max_iter = 100000L))
+invisible(ridge$fit(x_train, train$price))
+invisible(lasso$fit(x_train, train$price))
+
+c(ridge_alpha = ridge[[1]]$alpha_, lasso_alpha = lasso[[1]]$alpha_)
+c(linear = mae(test$price, pred),
+  ridge = mae(test$price, as.numeric(ridge$predict(x_test))),
+  lasso = mae(test$price, as.numeric(lasso$predict(x_test))))
+setNames(as.numeric(ridge[[1]]$coef_), features)  # per standard deviation
+setNames(as.numeric(lasso[[1]]$coef_), features)
+```
+
+**Comparison.** Test MAE is 1,265,276 for linear regression, 1,276,373 for Ridge and 1,266,446 for Lasso, so neither penalty improved on linear regression. Lasso set no coefficients to zero.
